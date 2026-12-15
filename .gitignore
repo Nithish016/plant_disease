@@ -7,3 +7,4 @@ __pycache__/
 New Plant Diseases Dataset(Augmented)/
 Docs/
 .DS_Store
+app/Data/users.db

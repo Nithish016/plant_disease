@@ -209,6 +209,17 @@ Smartphone Compatible web template, free webdesigns for Nokia, Samsung, LG, Sony
 						</button>
 					</li>
 					<li class="nav-item ml-lg-2 my-2 my-lg-0" id="auth-nav-item">
+						{% if current_user %}
+						<div id="nav-user-profile" class="d-inline-flex align-items-center">
+							<a href="{{ url_for('dashboard') }}" class="btn btn-sm mr-2 font-weight-bold text-white {% if current_user.role == 'officer' %}btn-primary{% else %}btn-success{% endif %}" style="border-radius: 16px; font-size: 12px;">
+								{% if current_user.role == 'officer' %}🏛️ Officer Portal{% else %}🌾 Dashboard{% endif %}
+							</a>
+							<span id="nav-user-name" class="font-weight-bold mr-2 text-white" style="font-size: 13px;">
+								{{ current_user.name }}
+							</span>
+							<button onclick="logoutDynamicUser()" class="btn btn-sm btn-outline-danger py-0 px-2 font-weight-bold" style="font-size: 12px; border-radius: 12px;">Sign Out</button>
+						</div>
+						{% else %}
 						<a class="btn btn-outline-success btn-sm font-weight-bold px-3 py-1" id="nav-login-btn" href="{{ url_for('login') }}" style="border-radius: 20px; color: #2ecc71; border-color: #2ecc71; transition: 0.3s all;">
 							🔑 Sign In
 						</a>
@@ -216,6 +227,7 @@ Smartphone Compatible web template, free webdesigns for Nokia, Samsung, LG, Sony
 							<span id="nav-user-name" class="font-weight-bold mr-2 text-white" style="font-size: 14px;"></span>
 							<button onclick="logoutDynamicUser()" class="btn btn-sm btn-outline-danger py-0 px-2 font-weight-bold" style="font-size: 12px; border-radius: 12px;">Sign Out</button>
 						</div>
+						{% endif %}
 					</li>
 				</ul>
 			</div>
@@ -285,6 +297,10 @@ Smartphone Compatible web template, free webdesigns for Nokia, Samsung, LG, Sony
 		}
 
 		function updateNavAuth() {
+			const serverAuthenticated = {{ 'true' if current_user else 'false' }};
+			if (serverAuthenticated) {
+				return;
+			}
 			const userJson = localStorage.getItem('kisan_dynamic_user');
 			const loginBtn = document.getElementById('nav-login-btn');
 			const userProf = document.getElementById('nav-user-profile');
@@ -302,12 +318,16 @@ Smartphone Compatible web template, free webdesigns for Nokia, Samsung, LG, Sony
 				if (userProf) userProf.style.display = 'none';
 			}
 		}
-		function logoutDynamicUser() {
+		async function logoutDynamicUser() {
 			localStorage.removeItem('kisan_dynamic_user');
+			localStorage.removeItem('kisan_jwt_token');
+			try {
+				await fetch("{{ url_for('api_auth_logout') }}", { method: 'POST', credentials: 'same-origin' });
+			} catch (e) {}
 			if (window.Clerk && window.Clerk.signOut) {
 				window.Clerk.signOut();
 			}
-			window.location.reload();
+			window.location.href = "{{ url_for('login') }}";
 		}
 		document.addEventListener('DOMContentLoaded', function() {
 			const savedLang = localStorage.getItem('kisan_lang') || 'en';

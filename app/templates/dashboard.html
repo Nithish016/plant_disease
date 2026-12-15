@@ -1,0 +1,186 @@
+{% extends 'layout.html' %}
+
+{% block body %}
+<style>
+    body {
+        background-color: #f8fafc;
+    }
+    .portal-banner {
+        background: {% if is_officer %}linear-gradient(135deg, #1e3a8a, #2563eb){% else %}linear-gradient(135deg, #065f46, #16a34a){% endif %};
+        color: #ffffff;
+        border-radius: 16px;
+        padding: 30px;
+        margin-bottom: 24px;
+        box-shadow: 0 10px 25px rgba(15, 23, 42, 0.12);
+    }
+    .portal-card {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 14px;
+        padding: 22px;
+        height: 100%;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.04);
+    }
+</style>
+
+<div class="container py-4">
+    <div class="portal-banner d-flex justify-content-between align-items-center flex-wrap">
+        <div>
+            <span class="badge badge-light text-dark font-weight-bold px-3 py-1 mb-2">
+                {% if is_officer %}🏛️ AGRICULTURE OFFICER PORTAL • JWT VERIFIED{% else %}🌾 FARMER DASHBOARD • JWT VERIFIED{% endif %}
+            </span>
+            <h2 class="font-weight-bold mb-1">Welcome, {{ user.name }}</h2>
+            <p class="mb-1" style="opacity: 0.92;">{{ user.email }} &bull; {{ user.detail }}</p>
+        </div>
+        <div class="mt-3 mt-md-0 text-md-right">
+            <button type="button" onclick="verifyJwtSession()" class="btn btn-light btn-sm font-weight-bold mr-2">
+                🔍 Verify JWT Token
+            </button>
+            <button type="button" onclick="logoutDynamicUser()" class="btn btn-outline-light btn-sm font-weight-bold">
+                Sign Out
+            </button>
+        </div>
+    </div>
+
+    <div id="jwt-verify-box" class="alert alert-info d-none mb-4"></div>
+
+    {% if is_officer %}
+    <!-- Agriculture Officer Insights -->
+    <div class="row mb-4">
+        <div class="col-md-4 mb-3">
+            <div class="portal-card">
+                <small class="text-muted font-weight-bold text-uppercase">Commodities Monitored</small>
+                <h2 class="font-weight-bold text-primary mt-2">{{ commodities|length }}</h2>
+                <p class="small text-muted mb-0">Live mandi benchmarks across India</p>
+            </div>
+        </div>
+        <div class="col-md-4 mb-3">
+            <div class="portal-card">
+                <small class="text-muted font-weight-bold text-uppercase">Below MSP Alerts</small>
+                <h2 class="font-weight-bold text-danger mt-2">{{ below_msp|length }}</h2>
+                <p class="small text-muted mb-0">
+                    {% if below_msp %}{{ below_msp[0].name_en }} (₹{{ below_msp[0].price }} vs MSP ₹{{ below_msp[0].msp }}){% else %}All tracked crops above MSP{% endif %}
+                </p>
+            </div>
+        </div>
+        <div class="col-md-4 mb-3">
+            <div class="portal-card">
+                <small class="text-muted font-weight-bold text-uppercase">AI Disease Classes</small>
+                <h2 class="font-weight-bold text-success mt-2">{{ disease_classes|length }}</h2>
+                <p class="small text-muted mb-0">ResNet9 pathology diagnostics active</p>
+            </div>
+        </div>
+    </div>
+
+    <div class="portal-card mb-4">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+            <h5 class="font-weight-bold mb-0">📋 Officer Market &amp; MSP Compliance Overview</h5>
+            <button type="button" class="btn btn-sm btn-outline-primary font-weight-bold" onclick="loadOfficerApiSummary()">
+                Fetch Officer API JSON
+            </button>
+        </div>
+        <pre id="officer-api-output" class="bg-light p-3 rounded border small d-none mb-3"></pre>
+        <div class="table-responsive">
+            <table class="table table-sm table-hover mb-0">
+                <thead class="thead-light">
+                    <tr>
+                        <th>Commodity</th>
+                        <th>Mandi</th>
+                        <th>Mandi Price (₹/q)</th>
+                        <th>Govt MSP (₹/q)</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for c in commodities %}
+                    <tr>
+                        <td class="font-weight-bold">{{ c.name_en }}</td>
+                        <td>{{ c.mandi }}</td>
+                        <td>₹{{ c.price }}</td>
+                        <td>₹{{ c.msp }}</td>
+                        <td>
+                            {% if c.price >= c.msp %}
+                            <span class="badge badge-success">Above MSP</span>
+                            {% else %}
+                            <span class="badge badge-danger">Below MSP Intervention Needed</span>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- Core Kisan AI Modules for both Farmer & Officer -->
+    <div class="row">
+        <div class="col-md-4 mb-3">
+            <div class="portal-card">
+                <h5 class="font-weight-bold text-success">🌱 Crop Recommendation</h5>
+                <p class="small text-muted">Run N-P-K, pH, and live OpenWeather city prediction using RandomForest ML.</p>
+                <a href="{{ url_for('crop_recommend') }}" class="btn btn-sm btn-outline-success font-weight-bold">Open Tool →</a>
+            </div>
+        </div>
+        <div class="col-md-4 mb-3">
+            <div class="portal-card">
+                <h5 class="font-weight-bold text-info">🧪 Fertilizer Advisory</h5>
+                <p class="small text-muted">Compare current soil nutrients against crop requirements.</p>
+                <a href="{{ url_for('fertilizer_recommendation') }}" class="btn btn-sm btn-outline-info font-weight-bold">Open Tool →</a>
+            </div>
+        </div>
+        <div class="col-md-4 mb-3">
+            <div class="portal-card">
+                <h5 class="font-weight-bold text-danger">🔬 Plant Disease Diagnosis</h5>
+                <p class="small text-muted">Diagnose {{ disease_classes|length }} leaf diseases with ResNet9 deep learning.</p>
+                <a href="{{ url_for('disease_prediction') }}" class="btn btn-sm btn-outline-danger font-weight-bold">Open Tool →</a>
+            </div>
+        </div>
+        <div class="col-md-6 mb-3">
+            <div class="portal-card">
+                <h5 class="font-weight-bold text-warning">📈 Live Mandi Rates</h5>
+                <p class="small text-muted">Track real-time commodity prices, arrival volumes, and MSP comparisons.</p>
+                <a href="{{ url_for('market_prices') }}" class="btn btn-sm btn-warning text-dark font-weight-bold">Open Market →</a>
+            </div>
+        </div>
+        <div class="col-md-6 mb-3">
+            <div class="portal-card">
+                <h5 class="font-weight-bold text-success">💰 Farm Budget &amp; ROI Predictor</h5>
+                <p class="small text-muted">Forecast cultivation costs, gross mandi revenue, net profit, and ROI %.</p>
+                <a href="{{ url_for('budget_predictor') }}" class="btn btn-sm btn-success font-weight-bold">Open Calculator →</a>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    async function verifyJwtSession() {
+        const box = document.getElementById('jwt-verify-box');
+        const token = localStorage.getItem('kisan_jwt_token');
+        const headers = token ? { 'Authorization': 'Bearer ' + token } : {};
+        try {
+            const res = await fetch("{{ url_for('api_auth_me') }}", { headers, credentials: 'same-origin' });
+            const data = await res.json();
+            box.className = 'alert ' + (res.ok ? 'alert-success' : 'alert-danger') + ' mb-4';
+            box.innerText = res.ok
+                ? 'JWT Verified ✅ User: ' + data.user.name + ' | Role: ' + data.user.role_label + ' | Email: ' + data.user.email
+                : 'JWT Check Failed: ' + (data.error || 'Unauthorized');
+            box.classList.remove('d-none');
+        } catch (err) {
+            box.className = 'alert alert-danger mb-4';
+            box.innerText = 'Error verifying JWT session.';
+            box.classList.remove('d-none');
+        }
+    }
+
+    async function loadOfficerApiSummary() {
+        const out = document.getElementById('officer-api-output');
+        const token = localStorage.getItem('kisan_jwt_token');
+        const headers = token ? { 'Authorization': 'Bearer ' + token } : {};
+        const res = await fetch("{{ url_for('api_officer_summary') }}", { headers, credentials: 'same-origin' });
+        const data = await res.json();
+        out.innerText = JSON.stringify(data, null, 2);
+        out.classList.remove('d-none');
+    }
+</script>
+{% endblock %}

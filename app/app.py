@@ -1,7 +1,7 @@
 # Importing essential libraries and modules
 
 import os
-from flask import Flask, render_template, request
+from flask import Flask, render_template, request, redirect, url_for, jsonify, make_response
 try:
     from flask import Markup
 except ImportError:
@@ -10,6 +10,20 @@ import numpy as np
 import pandas as pd
 from utils.disease import disease_dic
 from utils.fertilizer import fertilizer_dic
+from utils.auth import (
+    ROLE_FARMER,
+    ROLE_OFFICER,
+    SEEDED_ACCOUNTS,
+    authenticate_user,
+    clear_jwt_cookie,
+    create_jwt_token,
+    generate_random_password,
+    get_current_user,
+    init_user_store,
+    jwt_required,
+    register_user,
+    set_jwt_cookie,
+)
 import requests
 import config
 import pickle
@@ -18,6 +32,8 @@ import torch
 from torchvision import transforms
 from PIL import Image
 from utils.model import ResNet9
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 # ==============================================================================================
 
 # -------------------------LOADING THE TRAINED MODELS -----------------------------------------------
@@ -63,7 +79,7 @@ disease_classes = ['Apple___Apple_scab',
                    'Tomato___Tomato_mosaic_virus',
                    'Tomato___healthy']
 
-disease_model_path = 'models/plant_disease_model.pth'
+disease_model_path = os.path.join(BASE_DIR, 'models', 'plant_disease_model.pth')
 disease_model = ResNet9(3, len(disease_classes))
 disease_model.load_state_dict(torch.load(
     disease_model_path, map_location=torch.device('cpu'), weights_only=False))
@@ -72,9 +88,9 @@ disease_model.eval()
 
 # Loading crop recommendation model
 
-crop_recommendation_model_path = 'models/RandomForest.pkl'
-crop_recommendation_model = pickle.load(
-    open(crop_recommendation_model_path, 'rb'))
+crop_recommendation_model_path = os.path.join(BASE_DIR, 'models', 'RandomForest.pkl')
+with open(crop_recommendation_model_path, 'rb') as model_file:
+    crop_recommendation_model = pickle.load(model_file)
 
 
 # =========================================================================================
@@ -132,6 +148,13 @@ def predict_image(img, model=disease_model):
 
 
 app = Flask(__name__)
+init_user_store()
+
+
+@app.context_processor
+def inject_auth_user():
+    return {'current_user': get_current_user(request)}
+
 
 # render home page
 
@@ -141,12 +164,128 @@ def home():
     title = 'Kisan AI - Home'
     return render_template('index.html', title=title)
 
-# render login page using Clerk
+
+# render login page (Farmer & Agriculture Officer JWT Auth + optional Clerk)
 @app.route('/login')
 def login():
     title = 'Kisan AI - Login'
     clerk_key = getattr(config, 'clerk_publishable_key', os.environ.get('CLERK_PUBLISHABLE_KEY', 'pk_test_Y2xlcmsuZXhhbXBsZS5jb20k'))
-    return render_template('login.html', title=title, clerk_publishable_key=clerk_key)
+    farmer_accounts = [a for a in SEEDED_ACCOUNTS if a['role'] == ROLE_FARMER]
+    officer_accounts = [a for a in SEEDED_ACCOUNTS if a['role'] == ROLE_OFFICER]
+    return render_template(
+        'login.html',
+        title=title,
+        clerk_publishable_key=clerk_key,
+        farmer_accounts=farmer_accounts,
+        officer_accounts=officer_accounts,
+        next_url=request.args.get('next', ''),
+    )
+
+
+@app.route('/api/auth/random-password', methods=['GET'])
+def api_random_password():
+    return jsonify({'success': True, 'password': generate_random_password(12)})
+
+
+@app.route('/api/auth/login', methods=['POST'])
+def api_auth_login():
+    data = request.get_json(silent=True) or request.form
+    email = data.get('email', '')
+    password = data.get('password', '')
+    role = data.get('role')
+
+    user, err = authenticate_user(email, password, expected_role=role)
+    if err:
+        return jsonify({'success': False, 'error': err}), 401
+
+    token = create_jwt_token(user)
+    resp = make_response(jsonify({'success': True, 'token': token, 'user': user}))
+    set_jwt_cookie(resp, token)
+    return resp
+
+
+@app.route('/api/auth/register', methods=['POST'])
+def api_auth_register():
+    data = request.get_json(silent=True) or request.form
+    name = data.get('name', '')
+    email = data.get('email', '')
+    password = data.get('password', '')
+    role = data.get('role', ROLE_FARMER)
+    detail = data.get('detail', '')
+
+    user, err = register_user(name, email, password, role, detail)
+    if err:
+        return jsonify({'success': False, 'error': err}), 400
+
+    token = create_jwt_token(user)
+    resp = make_response(jsonify({'success': True, 'token': token, 'user': user}), 201)
+    set_jwt_cookie(resp, token)
+    return resp
+
+
+@app.route('/api/auth/logout', methods=['POST'])
+def api_auth_logout():
+    resp = make_response(jsonify({'success': True}))
+    clear_jwt_cookie(resp)
+    return resp
+
+
+@app.route('/api/auth/me', methods=['GET'])
+@jwt_required()
+def api_auth_me():
+    return jsonify({'success': True, 'authenticated': True, 'user': get_current_user(request)})
+
+
+@app.route('/dashboard')
+@jwt_required()
+def dashboard():
+    user = get_current_user(request)
+    is_officer = user.get('role') == ROLE_OFFICER
+    title = 'Kisan AI - Officer Portal' if is_officer else 'Kisan AI - Farmer Dashboard'
+    below_msp = [c for c in COMMODITY_PRICES if c['price'] < c['msp']]
+    return render_template(
+        'dashboard.html',
+        title=title,
+        user=user,
+        is_officer=is_officer,
+        commodities=COMMODITY_PRICES,
+        below_msp=below_msp,
+        disease_classes=disease_classes,
+        benchmarks=BUDGET_BENCHMARKS,
+    )
+
+
+@app.route('/officer-portal')
+@jwt_required(allowed_roles=[ROLE_OFFICER])
+def officer_portal():
+    return redirect(url_for('dashboard'))
+
+
+@app.route('/api/officer/summary', methods=['GET'])
+@jwt_required(allowed_roles=[ROLE_OFFICER])
+def api_officer_summary():
+    below_msp = [c['name_en'] for c in COMMODITY_PRICES if c['price'] < c['msp']]
+    bullish = [c['name_en'] for c in COMMODITY_PRICES if c['trend'] in ('Bullish', 'High Demand')]
+    return jsonify({
+        'success': True,
+        'role': ROLE_OFFICER,
+        'total_commodities': len(COMMODITY_PRICES),
+        'below_msp_commodities': below_msp,
+        'bullish_commodities': bullish,
+        'supported_disease_classes': len(disease_classes),
+    })
+
+
+@app.route('/api/farmer/advisory-summary', methods=['GET'])
+@jwt_required(allowed_roles=[ROLE_FARMER, ROLE_OFFICER])
+def api_farmer_advisory_summary():
+    user = get_current_user(request)
+    return jsonify({
+        'success': True,
+        'user': user,
+        'supported_crops_in_budget': list(BUDGET_BENCHMARKS.keys()),
+        'supported_disease_classes': len(disease_classes),
+    })
 
 # render crop recommendation form page
 
@@ -216,7 +355,7 @@ def fert_recommend():
     K = int(request.form['pottasium'])
     # ph = float(request.form['ph'])
 
-    df = pd.read_csv('Data/fertilizer.csv')
+    df = pd.read_csv(os.path.join(BASE_DIR, 'Data', 'fertilizer.csv'))
 
     nr = df[df['Crop'] == crop_name]['N'].iloc[0]
     pr = df[df['Crop'] == crop_name]['P'].iloc[0]
@@ -510,4 +649,5 @@ def budget_predictor():
 
 # ===============================================================================================
 if __name__ == '__main__':
-    app.run(debug=False)
+    port = int(os.environ.get('PORT', 5000))
+    app.run(host='0.0.0.0', port=port, debug=False)
