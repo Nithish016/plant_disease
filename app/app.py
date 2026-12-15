@@ -28,10 +28,21 @@ import requests
 import config
 import pickle
 import io
-import torch
-from torchvision import transforms
 from PIL import Image
-from utils.model import ResNet9
+
+try:
+    import onnxruntime as ort
+except ImportError:
+    ort = None
+
+try:
+    import torch
+    from torchvision import transforms
+    from utils.model import ResNet9
+except ImportError:
+    torch = None
+    transforms = None
+    ResNet9 = None
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 # ==============================================================================================
@@ -79,11 +90,22 @@ disease_classes = ['Apple___Apple_scab',
                    'Tomato___Tomato_mosaic_virus',
                    'Tomato___healthy']
 
+disease_onnx_path = os.path.join(BASE_DIR, 'models', 'plant_disease_model.onnx')
 disease_model_path = os.path.join(BASE_DIR, 'models', 'plant_disease_model.pth')
-disease_model = ResNet9(3, len(disease_classes))
-disease_model.load_state_dict(torch.load(
-    disease_model_path, map_location=torch.device('cpu'), weights_only=False))
-disease_model.eval()
+disease_ort_session = None
+disease_model = None
+
+if ort is not None and os.path.exists(disease_onnx_path):
+    disease_ort_session = ort.InferenceSession(
+        disease_onnx_path, providers=['CPUExecutionProvider']
+    )
+elif torch is not None and ResNet9 is not None:
+    disease_model = ResNet9(3, len(disease_classes))
+    disease_model.load_state_dict(torch.load(
+        disease_model_path, map_location=torch.device('cpu'), weights_only=False))
+    disease_model.eval()
+else:
+    raise RuntimeError('Neither onnxruntime nor PyTorch is available for disease inference.')
 
 
 # Loading crop recommendation model
@@ -121,22 +143,31 @@ def weather_fetch(city_name):
         return None
 
 
-def predict_image(img, model=disease_model):
+def predict_image(img, model=None):
     """
     Transforms image to tensor and predicts disease label
     :params: image
     :return: prediction (string)
     """
+    image = Image.open(io.BytesIO(img)).convert('RGB').resize((256, 256), Image.BILINEAR)
+
+    if disease_ort_session is not None and model is None:
+        arr = np.asarray(image, dtype=np.float32) / 255.0
+        img_u = np.transpose(arr, (2, 0, 1))[np.newaxis, ...]
+        logits = disease_ort_session.run(['output'], {'input': img_u})[0]
+        pred_idx = int(np.argmax(logits, axis=1)[0])
+        return disease_classes[pred_idx]
+
+    active_model = model or disease_model
     transform = transforms.Compose([
-        transforms.Resize(256),
+        transforms.Resize((256, 256)),
         transforms.ToTensor(),
     ])
-    image = Image.open(io.BytesIO(img))
     img_t = transform(image)
     img_u = torch.unsqueeze(img_t, 0)
 
     # Get predictions from model
-    yb = model(img_u)
+    yb = active_model(img_u)
     # Pick index with highest probability
     _, preds = torch.max(yb, dim=1)
     prediction = disease_classes[preds[0].item()]
