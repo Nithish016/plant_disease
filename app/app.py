@@ -1,13 +1,14 @@
 # Importing essential libraries and modules
 
 import csv
+import io
 import os
+import pickle
 from flask import Flask, render_template, request, redirect, url_for, jsonify, make_response
 try:
     from flask import Markup
 except ImportError:
     from markupsafe import Markup
-import numpy as np
 from utils.disease import disease_dic
 from utils.fertilizer import fertilizer_dic
 from utils.auth import (
@@ -26,23 +27,13 @@ from utils.auth import (
 )
 import requests
 import config
-import pickle
-import io
-from PIL import Image
 
-try:
-    import onnxruntime as ort
-except ImportError:
-    ort = None
-
-try:
-    import torch
-    from torchvision import transforms
-    from utils.model import ResNet9
-except ImportError:
-    torch = None
-    transforms = None
-    ResNet9 = None
+ort = None
+np = None
+Image = None
+torch = None
+transforms = None
+ResNet9 = None
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 # ==============================================================================================
@@ -99,9 +90,37 @@ disease_model = None
 crop_recommendation_model = None
 
 
+def _ensure_ml_deps():
+    """Lazy-import heavy ML libraries so initial web routes start fast."""
+    global ort, np, Image, torch, transforms, ResNet9
+    if np is None:
+        import numpy as _np
+        np = _np
+    if Image is None:
+        from PIL import Image as _Image
+        Image = _Image
+    if ort is None:
+        try:
+            import onnxruntime as _ort
+            ort = _ort
+        except ImportError:
+            ort = None
+    if ort is None and torch is None:
+        try:
+            import torch as _torch
+            from torchvision import transforms as _transforms
+            from utils.model import ResNet9 as _ResNet9
+            torch = _torch
+            transforms = _transforms
+            ResNet9 = _ResNet9
+        except ImportError:
+            pass
+
+
 def get_disease_session():
     """Lazy-load ONNX Runtime session (or PyTorch fallback) on first inference."""
     global disease_ort_session, disease_model
+    _ensure_ml_deps()
     if disease_ort_session is not None or disease_model is not None:
         return disease_ort_session, disease_model
 
@@ -170,6 +189,7 @@ def predict_image(img, model=None):
     :params: image
     :return: prediction (string)
     """
+    _ensure_ml_deps()
     image = Image.open(io.BytesIO(img)).convert('RGB').resize((256, 256), Image.BILINEAR)
 
     ort_session, pt_model = (None, model) if model is not None else get_disease_session()
@@ -226,9 +246,9 @@ def home():
 def api_health():
     return jsonify({
         'status': 'ok',
-        'ort_installed': ort is not None,
         'onnx_exists': os.path.exists(disease_onnx_path),
         'rf_exists': os.path.exists(crop_recommendation_model_path),
+        'fertilizer_csv_exists': os.path.exists(os.path.join(BASE_DIR, 'Data', 'fertilizer.csv')),
     })
 
 
@@ -398,6 +418,7 @@ def crop_prediction():
         city = request.form.get("city")
 
         if weather_fetch(city) != None:
+            _ensure_ml_deps()
             temperature, humidity = weather_fetch(city)
             data = np.array([[N, P, K, temperature, humidity, ph, rainfall]])
             my_prediction = get_crop_model().predict(data)
