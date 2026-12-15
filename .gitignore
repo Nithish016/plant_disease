@@ -8,3 +8,8 @@ New Plant Diseases Dataset(Augmented)/
 Docs/
 .DS_Store
 app/Data/users.db
+.firebase/
+functions/.env
+functions/venv/
+functions/.venv/
+functions/app/Data/users.db
