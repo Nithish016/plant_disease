@@ -92,27 +92,48 @@ disease_classes = ['Apple___Apple_scab',
 
 disease_onnx_path = os.path.join(BASE_DIR, 'models', 'plant_disease_model.onnx')
 disease_model_path = os.path.join(BASE_DIR, 'models', 'plant_disease_model.pth')
+crop_recommendation_model_path = os.path.join(BASE_DIR, 'models', 'RandomForest.pkl')
+
 disease_ort_session = None
 disease_model = None
-
-if ort is not None and os.path.exists(disease_onnx_path):
-    disease_ort_session = ort.InferenceSession(
-        disease_onnx_path, providers=['CPUExecutionProvider']
-    )
-elif torch is not None and ResNet9 is not None:
-    disease_model = ResNet9(3, len(disease_classes))
-    disease_model.load_state_dict(torch.load(
-        disease_model_path, map_location=torch.device('cpu'), weights_only=False))
-    disease_model.eval()
-else:
-    raise RuntimeError('Neither onnxruntime nor PyTorch is available for disease inference.')
+crop_recommendation_model = None
 
 
-# Loading crop recommendation model
+def get_disease_session():
+    """Lazy-load ONNX Runtime session (or PyTorch fallback) on first inference."""
+    global disease_ort_session, disease_model
+    if disease_ort_session is not None or disease_model is not None:
+        return disease_ort_session, disease_model
 
-crop_recommendation_model_path = os.path.join(BASE_DIR, 'models', 'RandomForest.pkl')
-with open(crop_recommendation_model_path, 'rb') as model_file:
-    crop_recommendation_model = pickle.load(model_file)
+    if ort is not None and os.path.exists(disease_onnx_path):
+        sess_opts = ort.SessionOptions()
+        sess_opts.intra_op_num_threads = 1
+        sess_opts.inter_op_num_threads = 1
+        disease_ort_session = ort.InferenceSession(
+            disease_onnx_path,
+            sess_options=sess_opts,
+            providers=['CPUExecutionProvider'],
+        )
+        return disease_ort_session, None
+
+    if torch is not None and ResNet9 is not None and os.path.exists(disease_model_path):
+        loaded = ResNet9(3, len(disease_classes))
+        loaded.load_state_dict(torch.load(
+            disease_model_path, map_location=torch.device('cpu'), weights_only=False))
+        loaded.eval()
+        disease_model = loaded
+        return None, disease_model
+
+    raise RuntimeError('Neither onnxruntime nor PyTorch model is available for disease inference.')
+
+
+def get_crop_model():
+    """Lazy-load RandomForest crop recommendation model on first prediction."""
+    global crop_recommendation_model
+    if crop_recommendation_model is None:
+        with open(crop_recommendation_model_path, 'rb') as model_file:
+            crop_recommendation_model = pickle.load(model_file)
+    return crop_recommendation_model
 
 
 # =========================================================================================
@@ -151,14 +172,15 @@ def predict_image(img, model=None):
     """
     image = Image.open(io.BytesIO(img)).convert('RGB').resize((256, 256), Image.BILINEAR)
 
-    if disease_ort_session is not None and model is None:
+    ort_session, pt_model = (None, model) if model is not None else get_disease_session()
+
+    if ort_session is not None:
         arr = np.asarray(image, dtype=np.float32) / 255.0
         img_u = np.transpose(arr, (2, 0, 1))[np.newaxis, ...]
-        logits = disease_ort_session.run(['output'], {'input': img_u})[0]
+        logits = ort_session.run(['output'], {'input': img_u})[0]
         pred_idx = int(np.argmax(logits, axis=1)[0])
         return disease_classes[pred_idx]
 
-    active_model = model or disease_model
     transform = transforms.Compose([
         transforms.Resize((256, 256)),
         transforms.ToTensor(),
@@ -167,7 +189,7 @@ def predict_image(img, model=None):
     img_u = torch.unsqueeze(img_t, 0)
 
     # Get predictions from model
-    yb = active_model(img_u)
+    yb = pt_model(img_u)
     # Pick index with highest probability
     _, preds = torch.max(yb, dim=1)
     prediction = disease_classes[preds[0].item()]
@@ -178,7 +200,11 @@ def predict_image(img, model=None):
 # ------------------------------------ FLASK APP -------------------------------------------------
 
 
-app = Flask(__name__)
+app = Flask(
+    __name__,
+    template_folder=os.path.join(BASE_DIR, 'templates'),
+    static_folder=os.path.join(BASE_DIR, 'static'),
+)
 init_user_store()
 
 
@@ -194,6 +220,16 @@ def inject_auth_user():
 def home():
     title = 'Kisan AI - Home'
     return render_template('index.html', title=title)
+
+
+@app.route('/api/health')
+def api_health():
+    return jsonify({
+        'status': 'ok',
+        'ort_installed': ort is not None,
+        'onnx_exists': os.path.exists(disease_onnx_path),
+        'rf_exists': os.path.exists(crop_recommendation_model_path),
+    })
 
 
 # render login page (Farmer & Agriculture Officer JWT Auth + optional Clerk)
@@ -364,7 +400,7 @@ def crop_prediction():
         if weather_fetch(city) != None:
             temperature, humidity = weather_fetch(city)
             data = np.array([[N, P, K, temperature, humidity, ph, rainfall]])
-            my_prediction = crop_recommendation_model.predict(data)
+            my_prediction = get_crop_model().predict(data)
             final_prediction = my_prediction[0]
 
             return render_template('crop-result.html', prediction=final_prediction, title=title)

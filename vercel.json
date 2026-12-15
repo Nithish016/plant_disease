@@ -3,13 +3,8 @@
   "functions": {
     "api/index.py": {
       "maxDuration": 60,
-      "excludeFiles": "{Data-raw/**,Data-processed/**,notebooks/**,models/**,app/models/plant_disease_model.pth}"
+      "includeFiles": "app/**",
+      "excludeFiles": "app/models/plant_disease_model.pth"
     }
-  },
-  "rewrites": [
-    {
-      "source": "/(.*)",
-      "destination": "/api/index"
-    }
-  ]
+  }
 }
