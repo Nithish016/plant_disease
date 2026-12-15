@@ -1,5 +1,6 @@
 # Importing essential libraries and modules
 
+import csv
 import os
 from flask import Flask, render_template, request, redirect, url_for, jsonify, make_response
 try:
@@ -7,7 +8,6 @@ try:
 except ImportError:
     from markupsafe import Markup
 import numpy as np
-import pandas as pd
 from utils.disease import disease_dic
 from utils.fertilizer import fertilizer_dic
 from utils.auth import (
@@ -355,11 +355,12 @@ def fert_recommend():
     K = int(request.form['pottasium'])
     # ph = float(request.form['ph'])
 
-    df = pd.read_csv(os.path.join(BASE_DIR, 'Data', 'fertilizer.csv'))
+    with open(os.path.join(BASE_DIR, 'Data', 'fertilizer.csv'), newline='', encoding='utf-8') as csv_file:
+        crop_row = next(row for row in csv.DictReader(csv_file) if row['Crop'] == crop_name)
 
-    nr = df[df['Crop'] == crop_name]['N'].iloc[0]
-    pr = df[df['Crop'] == crop_name]['P'].iloc[0]
-    kr = df[df['Crop'] == crop_name]['K'].iloc[0]
+    nr = int(crop_row['N'])
+    pr = int(crop_row['P'])
+    kr = int(crop_row['K'])
 
     n = nr - N
     p = pr - P

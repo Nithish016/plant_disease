@@ -1,11 +1,10 @@
 --extra-index-url https://download.pytorch.org/whl/cpu
+Flask>=3.0.0
+PyJWT>=2.8.0
 numpy
-pandas
-Flask
-PyJWT
-scikit-learn
-torch
-torchvision
+scikit-learn==1.9.1
+torch==2.15.0+cpu
+torchvision==0.29.2+cpu
 requests
 Pillow
 gunicorn

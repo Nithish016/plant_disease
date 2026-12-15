@@ -1,0 +1,8 @@
+/Data-raw/
+/Data-processed/
+/notebooks/
+/models/
+__pycache__/
+*.pyc
+.vscode/
+/app/Data/users.db
